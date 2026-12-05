@@ -11,15 +11,15 @@ const BTN_DOWN: u8 = 1 << 1;
 const BTN_LEFT: u8 = 1 << 2;
 const BTN_RIGHT: u8 = 1 << 3;
 
-// 0 = Rumput, 1 = Dinding, 2 = Lantai Es
+// 0 = Rumput, 1 = Dinding, 2 = Lantai Es, 3 = Wind Zone / Arus Angin
 const MAP: [[u8; 15]; 10] = [
     [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 1],
     [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 1, 1, 0, 0, 1],
     [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    [1, 0, 0, 0, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 1],
+    [1, 0, 0, 0, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 1],
     [1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
@@ -41,6 +41,7 @@ pub struct GameEngine {
     trainer_pos: Vec2,
     trainer_dir: Vec2,
     spotted: bool,
+    spotted_count: u32,
     input_mask: u8,
 }
 
@@ -55,6 +56,7 @@ impl GameEngine {
             trainer_pos: Vec2::new(176.0, 96.0),
             trainer_dir: Vec2::new(-1.0, 0.0),
             spotted: false,
+            spotted_count: 0,
             input_mask: 0,
         };
         engine.render();
@@ -71,6 +73,14 @@ impl GameEngine {
 
     pub fn is_spotted(&self) -> bool {
         self.spotted
+    }
+
+    pub fn get_spotted_count(&self) -> u32 {
+        self.spotted_count
+    }
+
+    pub fn set_spotted_count(&mut self, count: u32) {
+        self.spotted_count = count;
     }
 
     pub fn get_pos_x(&self) -> f32 {
@@ -104,6 +114,11 @@ impl GameEngine {
             }
         } else {
             self.player_vel = input.normalize().scale(1.5);
+            if tile == 3 {
+                // Opsi 1: Penjumlahan vektor gaya arus angin w = (0.75, 0.0)
+                let wind_force = Vec2::new(0.75, 0.0);
+                self.player_vel = self.player_vel.add(wind_force);
+            }
         }
 
         let mut next = self.player_pos.add(self.player_vel);
@@ -117,13 +132,17 @@ impl GameEngine {
         }
         self.player_pos = next;
 
-        self.spotted = trainer_can_see(
+        let now_spotted = trainer_can_see(
             self.trainer_pos,
             self.trainer_dir,
             self.player_pos,
             72.0,
             60.0,
         );
+        if now_spotted && !self.spotted {
+            self.spotted_count += 1;
+        }
+        self.spotted = now_spotted;
         self.render();
     }
 
@@ -166,9 +185,16 @@ impl GameEngine {
                 let c = match MAP[ty][tx] {
                     1 => [45, 90, 55, 255],
                     2 => [165, 225, 250, 255],
+                    3 => [70, 160, 215, 255],
                     _ => [130, 200, 100, 255],
                 };
                 self.draw_rect(tx as i32 * 16, ty as i32 * 16, 16, 16, c);
+                if MAP[ty][tx] == 3 {
+                    let bx = tx as i32 * 16;
+                    let by = ty as i32 * 16;
+                    self.draw_rect(bx + 3, by + 7, 8, 2, [215, 245, 255, 255]);
+                    self.draw_rect(bx + 10, by + 6, 2, 4, [215, 245, 255, 255]);
+                }
             }
         }
         let (tx, ty) = (self.trainer_pos.x as i32, self.trainer_pos.y as i32);
