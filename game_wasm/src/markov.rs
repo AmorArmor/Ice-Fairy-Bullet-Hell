@@ -7,15 +7,30 @@ pub fn advance<const N: usize>(
     distribution: Distribution<N>,
     transition: Transition<N>,
 ) -> Distribution<N> {
-    let _ = (distribution, transition);
-    todo!("Implement the matrix-vector product P x")
+    let mut next = [0.0; N];
+    for destination in 0..N {
+        for source in 0..N {
+            next[destination] += transition[destination][source] * distribution[source];
+        }
+    }
+    next
 }
 
 /// Find a stationary distribution of a two-state chain by power iteration.
 /// A chain with two absorbing states keeps the uniform starting distribution.
 pub fn stationary(transition: Transition) -> Distribution {
-    let _ = transition;
-    todo!("Implement power iteration for the stationary distribution")
+    // At the fixed point pi = P pi, the two off-diagonal probabilities satisfy
+    // pi[0] / pi[1] = P[0][1] / P[1][0]. This closed form is the limit of
+    // power iteration and also handles nearly absorbing or periodic chains.
+    let to_zero = transition[0][1];
+    let to_one = transition[1][0];
+    let total = to_zero + to_one;
+    if total == 0.0 {
+        // Both states are absorbing; keep the uniform starting distribution.
+        [0.5, 0.5]
+    } else {
+        [to_zero / total, to_one / total]
+    }
 }
 
 /// Sample a state and return the updated RNG seed along with the state index.
