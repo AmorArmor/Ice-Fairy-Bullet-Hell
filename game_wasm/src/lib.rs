@@ -1,219 +1,174 @@
-mod linalg;
+pub mod matrix_lab;
 
-use linalg::{trainer_can_see, Vec2};
-use serde::{Deserialize, Serialize};
+use matrix_lab::*;
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-const WIDTH: usize = 240;
-const HEIGHT: usize = 160;
-const BTN_UP: u8 = 1 << 0;
-const BTN_DOWN: u8 = 1 << 1;
-const BTN_LEFT: u8 = 1 << 2;
-const BTN_RIGHT: u8 = 1 << 3;
+#[derive(Serialize)]
+struct Field {
+    label: String,
+}
+#[derive(Serialize)]
+struct Problem {
+    prompt: &'static str,
+    fields: Vec<Field>,
+}
 
-// 0 = Rumput, 1 = Dinding, 2 = Lantai Es, 3 = Wind Zone / Arus Angin
-const MAP: [[u8; 15]; 10] = [
-    [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 1, 1, 0, 0, 1],
-    [1, 0, 0, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-    [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-];
-
-#[allow(dead_code)]
-#[derive(Serialize, Deserialize)]
-pub struct SaveState {
-    pub pos_x: f32,
-    pub pos_y: f32,
-    pub map_id: String,
+fn problem(room: u32) -> Problem {
+    let (prompt, labels, shape) = match room {
+        1 => ("A = [[0,2,0],[1,3,0],[0,1,1]]. Hitung determinan A dan entri invers A. Gunakan titik desimal.", &["det(A)"][..], Some(("A⁻¹",3,3))),
+        2 => ("I: x + 2y = 0, 2x − y = 5. II: x + 2y = 3, 2x + 4y = 6. III: x + 2y = 3, 2x + 4y = 7. Tulis jenis setiap SPL (unik / tak hingga / tidak konsisten) dan solusi I. Untuk sistem homogen dengan koefisien II, berikan satu vektor solusi bukan nol.", &["Jenis I","x (I)","y (I)","Jenis II","Jenis III","x (homogen)","y (homogen)"][..], None),
+        3 => ("Lift memakai arah a × b, dengan a = (2, −1, 3) dan b = (1, 4, −2). Masukkan ketiga komponen menurut kaidah tangan kanan.", &["x","y","z"][..], None),
+        4 => ("A = [[1,2,−1],[2,4,−2]]. Hitung rank, nulitas, dan semua entri transpos A.", &["Rank","Nulitas"][..], Some(("Aᵀ",3,2))),
+        _ => ("Ruangan tidak dikenal.", &[][..], None),
+    };
+    let mut fields: Vec<_> = labels
+        .iter()
+        .map(|s| Field {
+            label: s.to_string(),
+        })
+        .collect();
+    if let Some((name, rows, cols)) = shape {
+        for i in 1..=rows {
+            for j in 1..=cols {
+                fields.push(Field {
+                    label: format!("{name} [{i},{j}]"),
+                });
+            }
+        }
+    }
+    Problem { prompt, fields }
 }
 
 #[wasm_bindgen]
-pub struct GameEngine {
-    buffer: Vec<u8>,
-    player_pos: Vec2,
-    player_vel: Vec2,
-    trainer_pos: Vec2,
-    trainer_dir: Vec2,
-    spotted: bool,
-    spotted_count: u32,
-    input_mask: u8,
+pub fn lab_problem(room: u32) -> String {
+    serde_json::to_string(&problem(room)).expect("serializable problem")
 }
 
+fn numbers(fields: &[String]) -> Option<Vec<f64>> {
+    fields
+        .iter()
+        .map(|s| s.trim().parse::<f64>().ok().filter(|x| x.is_finite()))
+        .collect()
+}
+fn near(x: f64, y: f64) -> bool {
+    (x - y).abs() <= EPS
+}
+fn matches_values(fields: &[String], expected: &[f64]) -> bool {
+    fields.len() == expected.len()
+        && numbers(fields).is_some_and(|v| v.iter().zip(expected).all(|(&x, &y)| near(x, y)))
+}
+fn safe(room_fields: &[String]) -> bool {
+    let a = Matrix::new(3, 3, vec![0., 2., 0., 1., 3., 0., 0., 1., 1.]);
+    let (Some(det), Some(inv)) = (a.det_obe(), a.inverse_gauss_jordan()) else {
+        return false;
+    };
+    if inv.rows != a.rows
+        || inv.cols != a.cols
+        || !matches_values(&room_fields[..1], &[det])
+        || !matches_values(&room_fields[1..], &inv.data)
+    {
+        return false;
+    }
+    a.multiply(&inv).is_some_and(|m| {
+        m.rows == a.rows
+            && m.cols == a.cols
+            && (0..m.rows)
+                .all(|i| (0..m.cols).all(|j| near(m.get(i, j), if i == j { 1. } else { 0. })))
+    })
+}
+fn kind(solution: &NonHomogenSolution) -> &'static str {
+    match solution {
+        NonHomogenSolution::Unique(_) => "unik",
+        NonHomogenSolution::Infinite => "tak hingga",
+        NonHomogenSolution::Inconsistent => "tidak konsisten",
+    }
+}
+fn kernel_vector(a: &Matrix, v: &[f64]) -> bool {
+    if v.len() != a.cols || !v.iter().all(|x| x.is_finite()) {
+        return false;
+    }
+    let scale = v.iter().map(|x| x.abs()).fold(0.0, f64::max);
+    scale > 0.0
+        && (0..a.rows).all(|i| near((0..a.cols).map(|j| a.get(i, j) * (v[j] / scale)).sum(), 0.0))
+}
+fn systems(fields: &[String]) -> bool {
+    let a = Matrix::new(2, 2, vec![1., 2., 2., -1.]);
+    let b = Matrix::new(2, 2, vec![1., 2., 2., 4.]);
+    let first = solve_spl_non_homogen(&a, &[0., 5.]);
+    let second = solve_spl_non_homogen(&b, &[3., 6.]);
+    let third = solve_spl_non_homogen(&b, &[3., 7.]);
+    for (i, s) in [(0, &first), (3, &second), (4, &third)] {
+        if !fields[i].trim().eq_ignore_ascii_case(kind(s)) {
+            return false;
+        }
+    }
+    let (NonHomogenSolution::Unique(x), HomogenSolution::NonTrivial(w)) =
+        (first, solve_spl_homogen(&b))
+    else {
+        return false;
+    };
+    matches_values(&fields[1..3], &x)
+        && kernel_vector(&b, &w)
+        && numbers(&fields[5..]).is_some_and(|v| kernel_vector(&b, &v))
+}
 #[wasm_bindgen]
-impl GameEngine {
-    #[wasm_bindgen(constructor)]
-    pub fn new(pos_x: f32, pos_y: f32) -> Self {
-        let mut engine = Self {
-            buffer: vec![0; WIDTH * HEIGHT * 4],
-            player_pos: Vec2::new(pos_x, pos_y),
-            player_vel: Vec2::new(0.0, 0.0),
-            trainer_pos: Vec2::new(176.0, 96.0),
-            trainer_dir: Vec2::new(-1.0, 0.0),
-            spotted: false,
-            spotted_count: 0,
-            input_mask: 0,
-        };
-        engine.render();
-        engine
+pub fn lab_check(room: u32, answers_json: &str) -> bool {
+    let Ok(fields) = serde_json::from_str::<Vec<String>>(answers_json) else {
+        return false;
+    };
+    if fields.len() != problem(room).fields.len() {
+        return false;
     }
-
-    pub fn set_input(&mut self, mask: u8) {
-        self.input_mask = mask;
-    }
-
-    pub fn get_buffer_ptr(&self) -> *const u8 {
-        self.buffer.as_ptr()
-    }
-
-    pub fn is_spotted(&self) -> bool {
-        self.spotted
-    }
-
-    pub fn get_spotted_count(&self) -> u32 {
-        self.spotted_count
-    }
-
-    pub fn set_spotted_count(&mut self, count: u32) {
-        self.spotted_count = count;
-    }
-
-    pub fn get_pos_x(&self) -> f32 {
-        self.player_pos.x
-    }
-
-    pub fn get_pos_y(&self) -> f32 {
-        self.player_pos.y
-    }
-
-    pub fn update(&mut self) {
-        let mut input = Vec2::new(0.0, 0.0);
-        if self.input_mask & BTN_UP != 0 {
-            input.y -= 1.0;
+    match room {
+        1 => safe(&fields),
+        2 => systems(&fields),
+        3 => {
+            let cross = cross_product_3d([2., -1., 3.], [1., 4., -2.]);
+            cross.iter().any(|x| x.abs() > EPS) && matches_values(&fields, &cross)
         }
-        if self.input_mask & BTN_DOWN != 0 {
-            input.y += 1.0;
+        4 => {
+            let a = Matrix::new(2, 3, vec![1., 2., -1., 2., 4., -2.]);
+            let (rank, nullity) = a.rank_and_nullity();
+            let t = a.transpose();
+            rank <= a.rows
+                && rank.checked_add(nullity) == Some(a.cols)
+                && (t.rows, t.cols) == (a.cols, a.rows)
+                && matches_values(&fields[..2], &[rank as f64, nullity as f64])
+                && matches_values(&fields[2..], &t.data)
         }
-        if self.input_mask & BTN_LEFT != 0 {
-            input.x -= 1.0;
-        }
-        if self.input_mask & BTN_RIGHT != 0 {
-            input.x += 1.0;
-        }
+        _ => false,
+    }
+}
 
-        let tile = self.tile_at(self.player_pos.x + 8.0, self.player_pos.y + 8.0);
-        if tile == 2 {
-            if input.norm() > 0.0 {
-                let target = input.normalize().scale(1.6);
-                self.player_vel = self.player_vel.add(target.sub(self.player_vel).scale(0.1));
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    #[test]
+    fn public_contract_and_invalid_submissions() {
+        for (room, count) in [(1, 10), (2, 7), (3, 3), (4, 8)] {
+            let p: serde_json::Value = serde_json::from_str(&lab_problem(room)).unwrap();
+            assert_eq!(p.as_object().unwrap().len(), 2);
+            assert!(!p["prompt"].as_str().unwrap().is_empty());
+            let fields = p["fields"].as_array().unwrap();
+            assert_eq!(fields.len(), count);
+            assert!(fields
+                .iter()
+                .all(|f| f.as_object().unwrap().len() == 1
+                    && !f["label"].as_str().unwrap().is_empty()));
+            for bad in ["{}", "[]", "null", "[1,2,3]", "invalid"] {
+                assert!(!lab_check(room, bad));
             }
-        } else {
-            self.player_vel = input.normalize().scale(1.5);
-            if tile == 3 {
-                // Opsi 1: Penjumlahan vektor gaya arus angin w = (0.75, 0.0)
-                let wind_force = Vec2::new(0.75, 0.0);
-                self.player_vel = self.player_vel.add(wind_force);
+            for bad in ["0", "NaN", "inf", ""] {
+                assert!(!lab_check(
+                    room,
+                    &serde_json::to_string(&vec![bad; count]).unwrap()
+                ));
             }
         }
-
-        let mut next = self.player_pos.add(self.player_vel);
-        if self.hits_wall(next.x, self.player_pos.y) {
-            self.player_vel = self.player_vel.slide_along_wall(Vec2::new(1.0, 0.0));
-            next.x = self.player_pos.x;
+        for room in [0, 5, u32::MAX] {
+            assert!(problem(room).fields.is_empty());
+            assert!(!lab_check(room, "[]"));
         }
-        if self.hits_wall(next.x, next.y) {
-            self.player_vel = self.player_vel.slide_along_wall(Vec2::new(0.0, 1.0));
-            next.y = self.player_pos.y;
-        }
-        self.player_pos = next;
-
-        let now_spotted = trainer_can_see(
-            self.trainer_pos,
-            self.trainer_dir,
-            self.player_pos,
-            72.0,
-            60.0,
-        );
-        if now_spotted && !self.spotted {
-            self.spotted_count += 1;
-        }
-        self.spotted = now_spotted;
-        self.render();
-    }
-
-    fn tile_at(&self, px: f32, py: f32) -> u8 {
-        let tx = (px.floor() as i32).div_euclid(16).clamp(0, 14) as usize;
-        let ty = (py.floor() as i32).div_euclid(16).clamp(0, 9) as usize;
-        MAP[ty][tx]
-    }
-
-    fn is_solid(&self, px: f32, py: f32) -> bool {
-        self.tile_at(px, py) == 1
-    }
-
-    fn hits_wall(&self, x: f32, y: f32) -> bool {
-        let min_x = x + 2.0;
-        let max_x = x + 13.9;
-        let min_y = y + 2.0;
-        let max_y = y + 13.9;
-        self.is_solid(min_x, min_y)
-            || self.is_solid(max_x, min_y)
-            || self.is_solid(min_x, max_y)
-            || self.is_solid(max_x, max_y)
-    }
-
-    fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, rgba: [u8; 4]) {
-        for dy in 0..h {
-            for dx in 0..w {
-                let (px, py) = (x + dx, y + dy);
-                if px >= 0 && px < WIDTH as i32 && py >= 0 && py < HEIGHT as i32 {
-                    let idx = ((py as usize) * WIDTH + (px as usize)) * 4;
-                    self.buffer[idx..idx + 4].copy_from_slice(&rgba);
-                }
-            }
-        }
-    }
-
-    fn render(&mut self) {
-        for ty in 0..10 {
-            for tx in 0..15 {
-                let c = match MAP[ty][tx] {
-                    1 => [45, 90, 55, 255],
-                    2 => [165, 225, 250, 255],
-                    3 => [70, 160, 215, 255],
-                    _ => [130, 200, 100, 255],
-                };
-                self.draw_rect(tx as i32 * 16, ty as i32 * 16, 16, 16, c);
-                if MAP[ty][tx] == 3 {
-                    let bx = tx as i32 * 16;
-                    let by = ty as i32 * 16;
-                    self.draw_rect(bx + 3, by + 7, 8, 2, [215, 245, 255, 255]);
-                    self.draw_rect(bx + 10, by + 6, 2, 4, [215, 245, 255, 255]);
-                }
-            }
-        }
-        let (tx, ty) = (self.trainer_pos.x as i32, self.trainer_pos.y as i32);
-        self.draw_rect(tx + 2, ty + 2, 12, 12, [40, 80, 220, 255]);
-        // Indikator arah hadap Trainer
-        let face_x = tx + 7 + (self.trainer_dir.x * 4.0) as i32;
-        let face_y = ty + 7 + (self.trainer_dir.y * 4.0) as i32;
-        self.draw_rect(face_x, face_y, 2, 2, [255, 235, 120, 255]);
-
-        if self.spotted {
-            self.draw_rect(tx + 6, ty - 12, 4, 8, [255, 50, 50, 255]);
-            self.draw_rect(tx + 6, ty - 2, 4, 2, [255, 50, 50, 255]);
-        }
-        self.draw_rect(
-            self.player_pos.x as i32 + 2,
-            self.player_pos.y as i32 + 2,
-            12,
-            12,
-            [225, 55, 55, 255],
-        );
     }
 }
